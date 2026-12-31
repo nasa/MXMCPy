@@ -43,10 +43,11 @@ class MFMC(OptimizerBase):
 
     @staticmethod
     def _calc_aggregate_correlations(correlations, stdev):
-        aggregate_correlations = np.sqrt(
-                np.sum(correlations ** 2 * stdev ** 2, axis=1)
-                / np.sum(stdev ** 2, axis=1))
-        return aggregate_correlations
+        # Each component of the summed estimator variance is weighted
+        # by the target variance, independent of the surrogate's units.
+        target_variances = stdev[0] ** 2
+        return np.sqrt(np.sum(correlations ** 2 * target_variances, axis=1)
+                       / np.sum(target_variances))
 
     def optimize(self, target_cost):
         if target_cost < self._model_costs[0]:
