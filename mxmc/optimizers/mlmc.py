@@ -100,23 +100,22 @@ class MLMC(OptimizerBase):
     def optimize(self, target_cost):
 
         if self._target_cost_is_too_small(target_cost):
+            if target_cost >= np.min(self._model_costs):
+                warnings.warn("Budget cannot sample every MLMC level.")
             return self._get_invalid_result()
 
         return self._compute_optimization_result(target_cost)
 
     def _target_cost_is_too_small(self, target_cost):
-        return target_cost < np.min(self._model_costs)
+        return target_cost < self._level_costs.sum()
 
     def _compute_optimization_result(self, target_cost):
 
         samples_per_level = self._get_num_samples_per_level(target_cost)
         actual_cost = np.dot(samples_per_level, self._level_costs)
 
-        nonzero_sample_nums = np.where(samples_per_level != 0)
-        estimator_variance = \
-            np.sum(self._mlmc_variances[nonzero_sample_nums] /
-                   samples_per_level[nonzero_sample_nums].reshape((-1, 1)),
-                   axis=0)
+        estimator_variance = np.sum(
+            self._mlmc_variances / samples_per_level[:, None], axis=0)
 
         comp_allocation = self._make_allocation(samples_per_level)
 
@@ -126,19 +125,24 @@ class MLMC(OptimizerBase):
 
     def _get_num_samples_per_level(self, target_cost):
 
-        mu_mlmc = self._calculate_mlmc_mu(target_cost)
-        var_to_cost_ratios = self._max_mlmc_variances / self._level_costs
-        samples_per_level = mu_mlmc * np.sqrt(var_to_cost_ratios)
-
-        return samples_per_level.astype(int)
-
-    def _calculate_mlmc_mu(self, target_cost):
-
-        mu_mlmc = 0.
-        for var_k, cost_k in zip(self._max_mlmc_variances, self._level_costs):
-            mu_mlmc += np.sqrt(var_k * cost_k)
-        mu_mlmc = target_cost / mu_mlmc
-        return mu_mlmc
+        # Even a constant correction can have a nonzero mean. Fix levels
+        # below one sample at their minimum and redistribute the remaining
+        # budget until all free levels satisfy that bound before rounding.
+        costs = self._level_costs
+        variances = self._max_mlmc_variances
+        samples = np.ones(self._num_models, dtype=int)
+        weights = np.sqrt(variances / costs)
+        normalizers = np.sqrt(variances * costs)
+        free = variances > 0
+        while np.any(free):
+            budget = target_cost - costs[~free].sum()
+            counts = budget / normalizers[free].sum() * weights
+            below_minimum = free & (counts < 1)
+            if not np.any(below_minimum):
+                samples[free] = counts[free].astype(int)
+                break
+            free[below_minimum] = False
+        return samples
 
     def _make_allocation(self, num_samples_per_level):
 
@@ -151,11 +155,5 @@ class MLMC(OptimizerBase):
             allocation[model_index - 1, 2 * cost_index] = 1
             allocation[model_index, 2 * cost_index + 1] = 1
         allocation[0, 1] = 1
-
-        if allocation[0, 0] == 0:
-
-            msg1 = "No samples are allocated for the highest fidelity model!\n"
-            msg2 = "Is your target cost too low?"
-            warnings.warn(msg1 + msg2)
 
         return allocation

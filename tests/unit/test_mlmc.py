@@ -202,3 +202,24 @@ def test_mlmc_with_model_selection_zero_q():
 
         assert len(warning_log) == 1
         assert issubclass(warning_log[-1].category, UserWarning)
+
+
+def test_insufficient_budget_for_selected_levels():
+    optimizer = Optimizer([10., 2., 1.], np.eye(3))
+    with pytest.warns(UserWarning, match="every MLMC level"):
+        result = optimizer.optimize("mlmc", target_cost=15)
+    assert result.cost == 0
+    assert np.isinf(result.variance)
+
+
+@pytest.mark.parametrize("covariance, budget, expected", [
+    (np.eye(3), 16, [1, 1, 1]),
+    (np.ones((3, 3)), 40, [1, 1, 25]),
+    (np.zeros((3, 3)), 40, [1, 1, 1]),
+])
+def test_mlmc_minimum_sample_count(covariance, budget, expected):
+    with np.errstate(divide="raise", invalid="raise"):
+        result = Optimizer([10., 2., 1.], covariance).optimize("mlmc", budget)
+    assert result.cost <= budget
+    np.testing.assert_array_equal(result.allocation.compressed_allocation[:, 0],
+                                  expected)

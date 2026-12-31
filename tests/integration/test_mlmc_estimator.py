@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from mxmc.estimator import Estimator
+from mxmc.optimizer import Optimizer
 from mxmc.sample_allocations.mlmc_sample_allocation import MLMCSampleAllocation
 
 
@@ -40,3 +41,18 @@ def test_three_model_approximate_variance():
     est = Estimator(sample_allocation, covariance)
 
     assert est.approximate_variance == pytest.approx(1)
+
+
+def test_nearly_constant_level_still_contributes_its_mean():
+    # Shared unit noise makes the middle correction almost deterministic.
+    # Its variance is only 0.0001, but its mean is 10.
+    weights = np.triu(np.ones((3, 3))) * [1., 0.01, 1.]
+    covariance = weights @ weights.T
+    result = Optimizer([10., 2., 1.], covariance).optimize("mlmc", 120)
+    allocation = result.allocation
+    estimator = Estimator(allocation, covariance)
+    outputs = [np.full(n, mean) for n, mean in zip(
+        allocation.get_number_of_samples_per_model(), [100., 95., 85.])]
+    assert estimator.get_estimate(outputs) == pytest.approx(100.)
+    assert result.cost <= 120
+    assert estimator.approximate_variance == pytest.approx(result.variance[0])
